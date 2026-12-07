@@ -409,7 +409,7 @@ static void ti_bridge_enable(struct drm_bridge *bridge)
 	
 	
 	/* 32 + 1 pixel clock to ensure proper operation */
-	d2l_write(ti->i2c, REG_VID_CHA_SYNC_DELAY_LOW, 0xff);               //28
+	d2l_write(ti->i2c, REG_VID_CHA_SYNC_DELAY_LOW, 32 + 1);             //28
 	d2l_write(ti->i2c, REG_VID_CHA_SYNC_DELAY_HIGH, 0x00);              //29
 	d2l_write(ti->i2c, REG_VID_CHA_HSYNC_PULSE_WIDTH_LOW, (u8)(hsync_len&0xff));             //2c
 	d2l_write(ti->i2c, REG_VID_CHA_HSYNC_PULSE_WIDTH_HIGH, (u8)((hsync_len>>8)&0xff));       //2d
@@ -586,7 +586,12 @@ static int ti_bridge_attach(struct drm_bridge *bridge,
 	ti->dsi = dsi;
 	dsi->lanes = ti->num_dsi_lanes;
 	dsi->format = MIPI_DSI_FMT_RGB888;
-	dsi->mode_flags = MIPI_DSI_MODE_VIDEO_BURST;   
+	/*
+	 * Non-burst with sync pulses: the DSI link runs at exactly
+	 * pixel_clock * 24 / lanes, so DSI_CLK / (dsi_div + 1) gives the
+	 * exact LVDS pixel clock (65 MHz instead of ~78 MHz in burst mode).
+	 */
+	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_SYNC_PULSE;
 	ret = mipi_dsi_attach(dsi);
 
 	if (ret < 0) {

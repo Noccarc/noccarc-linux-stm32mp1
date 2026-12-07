@@ -665,16 +665,16 @@ static void panel_simple_shutdown(struct device *dev)
 
 
 static const struct drm_display_mode tianma_nlb150xg01l_01_mode = {
-        .clock = 66000,
-        .hdisplay = 1024,
-        .hsync_start = 1024 + 155,
-        .hsync_end = 1024 + 155 + 10,
-        .htotal = 1024 + 155 + 10 + 155,
-        .vdisplay = 768,
-        .vsync_start = 768 + 16,
-        .vsync_end = 768 + 16 + 6,
-        .vtotal = 768 + 16 + 6 + 16,
-        .flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,
+		.clock = 65000,
+		.hdisplay = 1024,
+		.hsync_start = 1024 + 24,
+		.hsync_end = 1024 + 24 + 136,
+		.htotal = 1024 + 24 + 136 + 160,        /* 1344, unchanged */
+		.vdisplay = 768,
+		.vsync_start = 768 + 3,
+		.vsync_end = 768 + 3 + 6,
+		.vtotal = 768 + 3 + 6 + 29,             /* 806, unchanged */
+		.flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,
 };
 
 static const struct panel_desc tianma_nlb150xg01l_01 = {
