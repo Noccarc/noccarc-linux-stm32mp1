@@ -193,7 +193,12 @@
 			compatible = "tianma,nlb150xg01l-01";
 			backlight = <&panel_backlight>;
 			reset-gpios = <&gpiof 0 GPIO_ACTIVE_HIGH>;
-			power-supply = <&vdd>;
+			/*
+			 * Noccarc: panel VDD is switched by Q1/Q2 from PE15
+			 * (BACKLITE_EN). Make it the panel supply so panel-simple
+			 * switches VDD before LVDS starts and after LVDS stops.
+			 */
+			power-supply = <&panel_vdd>;
 			status = "okay";
 			port {
 				panel_in: endpoint {
@@ -226,10 +231,26 @@
 		};
 		
 		// Panel brightness should be changed from 500 to 1000 
+		/*
+		 * Noccarc: PE15 drives Q2/Q1 (panel VDD) and J2 pin 32 (panel
+		 * backlight enable) together. Owned by panel-simple through this
+		 * regulator; brightness is controlled by LED_PWM only.
+		 */
+		panel_vdd: regulator-panel-vdd {
+			compatible = "regulator-fixed";
+			regulator-name = "panel-vdd";
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
+			gpio = <&gpioe 15 GPIO_ACTIVE_HIGH>;
+			enable-active-high;
+			startup-delay-us = <5000>;	/* VDD rise + settle */
+			off-on-delay-us = <1000000>;	/* DV150X0M: VDD off >= 1 s */
+		};
+
 		panel_backlight: panel-backlight {
 			compatible = "pwm-backlight";
 			pwms = <&pwm13 0 500000>;	//2KHz backlit frequency
-			enable-gpios = <&gpioe 15 GPIO_ACTIVE_HIGH>;
+			/* enable-gpios removed: PE15 is now panel_vdd (see above) */
 			brightness-levels = <0 2048>;
 			num-interpolated-steps = <2048>;
 			default-brightness-level = <1000>;

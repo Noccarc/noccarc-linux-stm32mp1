@@ -686,9 +686,19 @@ static const struct panel_desc tianma_nlb150xg01l_01 = {
                 .width = 304,
                 .height = 228,
         },
-		.delay = {
-		.prepare = 210,
-		.enable = 50,                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       
+	.delay = {
+		/*
+		 * Noccarc: panel VDD is now switched by panel-simple (regulator on
+		 * PE15), so these follow the DV150X0M-N10 power sequence:
+		 * prepare: VDD settle before LVDS starts (VDD->signal max 50 ms,
+		 *          regulator startup-delay adds 5 ms)
+		 * enable:  LVDS valid -> backlight on  >= 500 ms (T3)
+		 * disable: backlight off -> LVDS off   >= 500 ms (T4)
+		 * VDD off time >= 1 s is enforced by the regulator off-on-delay-us.
+		 */
+		.prepare = 15,
+		.enable = 500,
+		.disable = 500,
 		.unprepare = 160,
 	},
         .bus_flags = DRM_BUS_FLAG_DE_HIGH,

@@ -9,6 +9,7 @@
 /* #define DEBUG */
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
@@ -142,6 +143,7 @@ struct ti_data {
 	struct regulator	*vdd;
 	struct regulator	*vcc;
 	struct gpio_desc	*enable_gpio;
+	struct drm_panel	*panel;	/* for ordered shutdown */
 	u8			lvds_link; /* single-link or dual-link */
 	u8			bpc;
 };
@@ -166,11 +168,13 @@ static void ti_bridge_pre_enable(struct drm_bridge *bridge)
 		dev_err(dev, "regulator vdd enable failed, %d\n", ret);
 
 	/*
-	 * Reset the chip, pull EN line low for t_reset=10ms,
-	 * then high for t_en=1ms.
+	 * Reset the chip: EN low >= 10 ms, then high and wait >= 10 ms
+	 * (TI init sequence steps 3/4). The DSI clock lane is already in HS
+	 * here (dw-mipi-dsi powers the D-PHY in mode_set), as TI requires.
+	 * Noccarc: EN low time was 1 ms; TI asks for 10 ms.
 	 */
 	gpiod_set_value(ti->enable_gpio, 0);
-	usleep_range(1000, 1100);
+	usleep_range(10000, 11000);
 	gpiod_set_value(ti->enable_gpio, 1);
 	usleep_range(10000, 11000);
 
@@ -235,9 +239,16 @@ static u8 sn65dsi83_get_dsi_clk(struct ti_data *ti,
 	 * the 2 is there because the bus is DDR.
 	 */
 	
-	return DIV_ROUND_UP(clamp((unsigned int)mode->clock *
-			    mipi_dsi_pixel_format_to_bpp(ti->dsi->format) /
-			    ti->num_dsi_lanes / 2, 40000U, 500000U), 5000U);
+	/*
+	 * Noccarc: TI table is floor(DSI_CLK / 5 MHz) (0x08 = 40..45 MHz).
+	 * DIV_ROUND_UP selected the next band up for exact multiples
+	 * (396 MHz -> 0x50 = 400..405 MHz instead of 0x4F = 395..400 MHz).
+	 * Valid in non-burst mode, where DSI_CLK is exactly
+	 * pixel clock * bpp / lanes / 2 (see dw_mipi_dsi-stm.c).
+	 */
+	return clamp((unsigned int)mode->clock *
+		     mipi_dsi_pixel_format_to_bpp(ti->dsi->format) /
+		     ti->num_dsi_lanes / 2, 40000U, 500000U) / 5000U;
 }
 
 static u8 sn65dsi83_get_dsi_div(struct ti_data *ti)
@@ -421,23 +432,26 @@ static void ti_bridge_enable(struct drm_bridge *bridge)
 	d2l_write(ti->i2c, REG_VID_CHA_VERTICAL_FRONT_PORCH, (u8)(vfront_porch&0xff));           //3a
 	d2l_write(ti->i2c, REG_VID_CHA_TEST_PATTERN, 0x00);                 //3c
 	
-	/* Enable PLL */
-	d2l_write(ti->i2c, REG_RC_PLL_EN, REG_RC_PLL_EN_PLL_EN);    
-	
-	for(i=0; i<10; i++)
-	{
-		usleep_range(500, 1000);
-		val=0;
+	/* Enable PLL, then wait 10 ms (TI init sequence step 6) */
+	d2l_write(ti->i2c, REG_RC_PLL_EN, REG_RC_PLL_EN_PLL_EN);
+	usleep_range(10000, 11000);
+
+	/*
+	 * Noccarc: old check was "val & 0x80 == 0x80", which C evaluates as
+	 * "val & 1" (HS_CLK_SRC bit, always set by us), so it always passed.
+	 */
+	for (i = 0; i < 10; i++) {
+		val = 0;
 		d2l_read(ti->i2c, REG_RC_LVDS_PLL, &val);
-		if(val & 0x80 == 0x80)
-		{
+		if (val & REG_RC_LVDS_PLL_PLL_EN_STAT) {
 			pll_en_flag = true;
 			break;
 		}
+		usleep_range(1000, 1100);
 	}
-	
+
 	if (pll_en_flag==false) {
-		dev_info(ti->dev, "failed to lock PLL, ret=%i\n", pll_en_flag);
+		dev_err(ti->dev, "failed to lock PLL, reg 0x0a=0x%02x\n", val);
 		/* On failure, disable PLL again and exit. */
 		d2l_write(ti->i2c, REG_RC_PLL_EN, 0x00);
 		return;
@@ -446,10 +460,23 @@ static void ti_bridge_enable(struct drm_bridge *bridge)
 	d2l_write(ti->i2c, REG_RC_RESET, REG_RC_RESET_SOFT_RESET);
 	usleep_range(10000, 11000);
 	
-	/* Clear all errors that got asserted during initialization. */
-	val=0;
+	/*
+	 * Noccarc: log errors asserted during initialization before clearing,
+	 * then check again after one frame (TI init sequence steps 10/11).
+	 */
+	val = 0;
 	d2l_read(ti->i2c, REG_IRQ_STAT, &val);
-	d2l_write(ti->i2c, REG_IRQ_STAT, val);
+	if (val)
+		dev_info(ti->dev, "CSR 0xE5 after init: 0x%02x (clearing)\n", val);
+	d2l_write(ti->i2c, REG_IRQ_STAT, 0xff);
+
+	msleep(20);	/* > one frame */
+	val = 0;
+	d2l_read(ti->i2c, REG_IRQ_STAT, &val);
+	if (val)
+		dev_warn(ti->dev, "CSR 0xE5 errors while streaming: 0x%02x\n", val);
+	else
+		dev_info(ti->dev, "SN65DSI83 locked, CSR 0xE5 clean\n");
 	
 }
 
@@ -641,6 +668,14 @@ static int ti_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	 if (!panel)
 		return -ENODEV;
 
+	ti->panel = panel;
+	/*
+	 * Noccarc: make the bridge a consumer of the panel device so that on
+	 * reboot/poweroff the bridge's .shutdown runs before panel-simple's.
+	 */
+	if (panel->dev && !device_link_add(dev, panel->dev, DL_FLAG_STATELESS))
+		dev_warn(dev, "failed to link panel for shutdown ordering\n");
+
 	ti->panel_bridge = devm_drm_panel_bridge_add(dev, panel);
 	if (IS_ERR(ti->panel_bridge))
 		return PTR_ERR(ti->panel_bridge);
@@ -687,6 +722,30 @@ static int ti_remove(struct i2c_client *client)
 	return 0;
 }
 
+/*
+ * Noccarc: LTDC has no .shutdown, so on reboot the DRM pipeline is not torn
+ * down and LVDS kept running while panel/backlight shutdown removed panel
+ * VDD. Run the datasheet order here instead:
+ * backlight off -> T4 delay (panel .disable) -> LVDS off -> panel VDD off.
+ */
+static void ti_shutdown(struct i2c_client *client)
+{
+	struct ti_data *ti = i2c_get_clientdata(client);
+
+	if (!ti)
+		return;
+
+	if (ti->panel)
+		drm_panel_disable(ti->panel);	/* backlight off + .disable delay */
+
+	d2l_write(ti->i2c, REG_RC_PLL_EN, 0x00);
+	gpiod_set_value_cansleep(ti->enable_gpio, 0);	/* LVDS outputs off */
+	usleep_range(1000, 1100);
+
+	if (ti->panel)
+		drm_panel_unprepare(ti->panel);	/* panel VDD off */
+}
+
 static const struct i2c_device_id sn65dsi83_i2c_ids[] = {
 	{ "sn65dsi83", 0 },
 	{ }
@@ -707,6 +766,7 @@ static struct i2c_driver sn65dsi83_driver = {
 	.id_table = sn65dsi83_i2c_ids,
 	.probe = ti_probe,
 	.remove	= ti_remove,
+	.shutdown = ti_shutdown,
 };
 module_i2c_driver(sn65dsi83_driver);
 

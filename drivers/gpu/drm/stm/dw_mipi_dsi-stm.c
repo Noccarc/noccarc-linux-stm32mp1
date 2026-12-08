@@ -243,7 +243,7 @@ dw_mipi_dsi_get_lane_mbps(void *priv_data, const struct drm_display_mode *mode,
 			  unsigned int *lane_mbps)
 {
 	struct dw_mipi_dsi_stm *dsi = priv_data;
-	unsigned int idf, ndiv, odf, pll_in_khz, pll_out_khz;
+	unsigned int idf, ndiv, odf, pll_in_khz, pll_out_khz, requested_khz;
 	int ret, bpp;
 	u32 val;
 
@@ -269,6 +269,7 @@ dw_mipi_dsi_get_lane_mbps(void *priv_data, const struct drm_display_mode *mode,
 	 */
 	if (mode_flags & MIPI_DSI_MODE_VIDEO_BURST)
 		pll_out_khz = (pll_out_khz * 12) / 10;
+	requested_khz = pll_out_khz;
 
 	if (pll_out_khz > dsi->lane_max_kbps) {
 		pll_out_khz = dsi->lane_max_kbps;
@@ -290,6 +291,15 @@ dw_mipi_dsi_get_lane_mbps(void *priv_data, const struct drm_display_mode *mode,
 
 	/* Get the adjusted pll out value */
 	pll_out_khz = dsi_pll_get_clkout_khz(pll_in_khz, idf, ndiv, odf);
+
+	/*
+	 * Noccarc: in non-burst mode any PLL rounding error goes straight
+	 * into the LVDS clock of the downstream SN65DSI83. Flag it.
+	 */
+	if (!(mode_flags & MIPI_DSI_MODE_VIDEO_BURST) &&
+	    abs((int)pll_out_khz - (int)requested_khz) > requested_khz / 1000)
+		DRM_WARN("DSI lane rate %u kHz != requested %u kHz, LVDS clock will be off\n",
+			 pll_out_khz, requested_khz);
 
 	/* Set the PLL division factors */
 	dsi_update_bits(dsi, DSI_WRPCR,	WRPCR_NDIV | WRPCR_IDF | WRPCR_ODF,
