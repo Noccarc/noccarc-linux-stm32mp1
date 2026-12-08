@@ -690,13 +690,14 @@ static const struct panel_desc tianma_nlb150xg01l_01 = {
 		/*
 		 * Noccarc: panel VDD is now switched by panel-simple (regulator on
 		 * PE15), so these follow the DV150X0M-N10 power sequence:
-		 * prepare: VDD settle before LVDS starts (VDD->signal max 50 ms,
-		 *          regulator startup-delay adds 5 ms)
+		 * prepare: 0, VDD settle is the regulator startup-delay (5 ms).
+		 *          VDD -> LVDS must be <= 50 ms; measured 56.8 ms with
+		 *          prepare = 15, so keep this at 0.
 		 * enable:  LVDS valid -> backlight on  >= 500 ms (T3)
 		 * disable: backlight off -> LVDS off   >= 500 ms (T4)
 		 * VDD off time >= 1 s is enforced by the regulator off-on-delay-us.
 		 */
-		.prepare = 15,
+		.prepare = 0,
 		.enable = 500,
 		.disable = 500,
 		.unprepare = 160,

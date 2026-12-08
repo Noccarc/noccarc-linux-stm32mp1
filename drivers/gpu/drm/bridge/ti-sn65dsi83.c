@@ -744,6 +744,13 @@ static void ti_shutdown(struct i2c_client *client)
 
 	if (ti->panel)
 		drm_panel_unprepare(ti->panel);	/* panel VDD off */
+
+	/*
+	 * DV150X0M: VDD must stay off >= 1 s before it is applied again. On
+	 * reboot the SoC resets right after this and U-Boot re-powered the
+	 * panel ~0.65 s later (measured), so hold here.
+	 */
+	msleep(1000);
 }
 
 static const struct i2c_device_id sn65dsi83_i2c_ids[] = {
