@@ -398,7 +398,7 @@ static void ti_bridge_enable(struct drm_bridge *bridge)
 	}
 	
 	d2l_write(ti->i2c, REG_LVDS_FMT, val);       //18
-	d2l_write(ti->i2c, REG_LVDS_VCOM, 0x00);     //19
+	d2l_write(ti->i2c, REG_LVDS_VCOM, REG_LVDS_VCOM_CHA_LVDS_VOD_SWING(2));     //19: VOD swing 10b (was 00b = lowest)
 	d2l_write(ti->i2c, REG_LVDS_LANE, 0x00);     //1a
 	d2l_write(ti->i2c, REG_LVDS_CM, 0x00);       //1b
 	
