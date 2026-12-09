@@ -243,6 +243,12 @@
 			regulator-max-microvolt = <3300000>;
 			gpio = <&gpioe 15 GPIO_ACTIVE_HIGH>;
 			enable-active-high;
+			/*
+			 * U-Boot leaves PE15 high. Mark boot-on so the kernel
+			 * does not drive the GPIO low during probe/handoff
+			 * (would force a >= 1 s off-on delay before VDD returns).
+			 */
+			regulator-boot-on;
 			startup-delay-us = <5000>;	/* VDD rise + settle */
 			off-on-delay-us = <1000000>;	/* DV150X0M: VDD off >= 1 s */
 		};
