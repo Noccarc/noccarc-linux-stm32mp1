@@ -192,6 +192,7 @@ struct ti_data {
 	struct regulator	*vdd;
 	struct regulator	*vcc;
 	struct gpio_desc	*enable_gpio;
+	bool			supplies_on;	/* vcc/vdd enabled by pre_enable */
 	struct drm_panel	*panel;	/* for ordered shutdown */
 	u8			lvds_link; /* single-link or dual-link */
 	u8			bpc;
@@ -238,14 +239,21 @@ static void ti_bridge_pre_enable(struct drm_bridge *bridge)
 	struct ti_data *ti = bridge_to_ti(bridge);
 	struct device *dev = &ti->dsi->dev;
 	int ret;
-    
-	ret = regulator_enable(ti->vcc);
-	if (ret < 0)
-		dev_err(dev, "regulator vcc enable failed, %d\n", ret);
 
-	ret = regulator_enable(ti->vdd);
-	if (ret < 0)
-		dev_err(dev, "regulator vdd enable failed, %d\n", ret);
+	if (!ti->supplies_on) {
+		ret = regulator_enable(ti->vcc);
+		if (ret < 0) {
+			dev_err(dev, "regulator vcc enable failed, %d\n", ret);
+		} else {
+			ret = regulator_enable(ti->vdd);
+			if (ret < 0) {
+				dev_err(dev, "regulator vdd enable failed, %d\n", ret);
+				regulator_disable(ti->vcc);
+			} else {
+				ti->supplies_on = true;
+			}
+		}
+	}
 
 	/*
 	 * Reset the chip: EN low >= 10 ms, then high and wait >= 10 ms
@@ -286,6 +294,15 @@ static void ti_bridge_post_disable(struct drm_bridge *bridge)
 
 	gpiod_set_value(ti->enable_gpio, 0);
 	usleep_range(10, 20);
+
+	/*
+	 * Noccarc: dw-mipi-dsi calls this directly from its own post_disable
+	 * and the DRM core calls it again. Disable the supplies only once so
+	 * the regulator enable count stays balanced.
+	 */
+	if (!ti->supplies_on)
+		return;
+	ti->supplies_on = false;
 
 	ret = regulator_disable(ti->vdd);
 	if (ret < 0)
@@ -1073,14 +1090,14 @@ static int ti_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	if (ret)
 		return ret;
 
-	ti->vcc = devm_regulator_get(dev, "vcc-supply");
+	ti->vcc = devm_regulator_get(dev, "vcc");
 	if (IS_ERR(ti->vcc)) {
 		ret = PTR_ERR(ti->vcc);
 		dev_err(dev, "vcc-supply not found\n");
 		return ret;
 	}
 
-	ti->vdd = devm_regulator_get(dev, "vdd-supply");
+	ti->vdd = devm_regulator_get(dev, "vdd");
 	if (IS_ERR(ti->vdd)) {
 		ret = PTR_ERR(ti->vdd);
 		dev_err(dev, "vdd-supply not found\n");

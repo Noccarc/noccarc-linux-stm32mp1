@@ -279,6 +279,15 @@ struct dw_mipi_dsi {
 	struct dw_mipi_dsi *master; /* dual-dsi master ptr */
 	struct dw_mipi_dsi *slave; /* dual-dsi slave ptr */
 
+	/*
+	 * Noccarc: the DRM core calls .mode_set only when the mode changes,
+	 * so a display off/on with the same mode (DPMS) never powered the
+	 * host up again. Keep the mode and the power state so .pre_enable
+	 * can power up when .mode_set was skipped.
+	 */
+	struct drm_display_mode mode;
+	bool powered;
+
 	const struct dw_mipi_dsi_plat_data *plat_data;
 };
 
@@ -908,6 +917,10 @@ static void dw_mipi_dsi_bridge_post_disable(struct drm_bridge *bridge)
 	struct dw_mipi_dsi *dsi = bridge_to_dsi(bridge);
 	const struct dw_mipi_dsi_phy_ops *phy_ops = dsi->plat_data->phy_ops;
 
+	/* Noccarc: never powered (or already off), nothing to undo */
+	if (!dsi->powered)
+		return;
+
 	/*
 	 * Switch to command mode before panel-bridge post_disable &
 	 * panel unprepare.
@@ -937,6 +950,10 @@ static void dw_mipi_dsi_bridge_post_disable(struct drm_bridge *bridge)
 
 	clk_disable_unprepare(dsi->pclk);
 	pm_runtime_put(dsi->dev);
+
+	dsi->powered = false;
+	if (dsi->slave)
+		dsi->slave->powered = false;
 }
 
 static unsigned int dw_mipi_dsi_get_lanes(struct dw_mipi_dsi *dsi)
@@ -1005,9 +1022,35 @@ static void dw_mipi_dsi_bridge_mode_set(struct drm_bridge *bridge,
 {
 	struct dw_mipi_dsi *dsi = bridge_to_dsi(bridge);
 
+	drm_mode_copy(&dsi->mode, adjusted_mode);
 	dw_mipi_dsi_mode_set(dsi, adjusted_mode);
-	if (dsi->slave)
+	dsi->powered = true;
+	if (dsi->slave) {
 		dw_mipi_dsi_mode_set(dsi->slave, adjusted_mode);
+		dsi->slave->powered = true;
+	}
+}
+
+/*
+ * Noccarc: on a display off/on without a mode change the DRM core skips
+ * .mode_set, so the host stayed off (no HS clock, SN65DSI83 PLL could not
+ * lock, screen blank until reboot). Power up here from the saved mode.
+ * Does nothing in the normal path, where .mode_set already powered up.
+ */
+static void dw_mipi_dsi_bridge_pre_enable(struct drm_bridge *bridge)
+{
+	struct dw_mipi_dsi *dsi = bridge_to_dsi(bridge);
+
+	if (dsi->powered || !dsi->mode.clock)
+		return;
+
+	DRM_DEBUG_DRIVER("DSI host off, powering up with saved mode\n");
+	dw_mipi_dsi_mode_set(dsi, &dsi->mode);
+	dsi->powered = true;
+	if (dsi->slave) {
+		dw_mipi_dsi_mode_set(dsi->slave, &dsi->mode);
+		dsi->slave->powered = true;
+	}
 }
 
 static void dw_mipi_dsi_bridge_enable(struct drm_bridge *bridge)
@@ -1055,6 +1098,7 @@ static int dw_mipi_dsi_bridge_attach(struct drm_bridge *bridge,
 
 static const struct drm_bridge_funcs dw_mipi_dsi_bridge_funcs = {
 	.mode_set     = dw_mipi_dsi_bridge_mode_set,
+	.pre_enable   = dw_mipi_dsi_bridge_pre_enable,
 	.enable	      = dw_mipi_dsi_bridge_enable,
 	.post_disable = dw_mipi_dsi_bridge_post_disable,
 	.mode_valid   = dw_mipi_dsi_bridge_mode_valid,
